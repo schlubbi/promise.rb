@@ -27,8 +27,8 @@ class Promise
     def promise_fulfilled(_value = nil, _arg = nil)
       @remaining -= 1
       if @remaining.zero?
-        result = @inputs.map { |obj| promise?(obj) ? obj.value : obj }
-        promise.fulfill(result)
+        @inputs.map! { |obj| promise?(obj) ? obj.value : obj }
+        promise.fulfill(@inputs)
       end
     end
 
