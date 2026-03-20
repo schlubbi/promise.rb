@@ -61,15 +61,43 @@ class Promise
   end
 
   def then(on_fulfill = nil, on_reject = nil, &block)
-    on_fulfill ||= block
     next_promise = self.class.new
 
     case state
     when :fulfilled
-      defer { next_promise.promise_fulfilled(value, on_fulfill) }
+      if on_fulfill
+        defer do
+          begin
+            next_promise.fulfill(on_fulfill.call(value))
+          rescue => ex
+            next_promise.reject(ex)
+          end
+        end
+      elsif block_given?
+        defer do
+          begin
+            next_promise.fulfill(yield(value))
+          rescue => ex
+            next_promise.reject(ex)
+          end
+        end
+      else
+        defer { next_promise.fulfill(value) }
+      end
     when :rejected
-      defer { next_promise.promise_rejected(reason, on_reject) }
+      if on_reject
+        defer do
+          begin
+            next_promise.fulfill(on_reject.call(reason))
+          rescue => ex
+            next_promise.reject(ex)
+          end
+        end
+      else
+        defer { next_promise.reject(reason) }
+      end
     else
+      on_fulfill ||= block
       next_promise.source = self
       subscribe(next_promise, on_fulfill, on_reject)
     end
