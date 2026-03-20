@@ -189,7 +189,12 @@ class Promise
   def reason_coercion(reason)
     case reason
     when Exception
-      reason.set_backtrace(caller) unless reason.backtrace
+      unless reason.backtrace
+        begin
+          raise reason
+        rescue Exception
+        end
+      end
     when Class
       reason = reason_coercion(reason.new) if reason <= Exception
     end
