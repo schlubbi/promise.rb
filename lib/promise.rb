@@ -22,6 +22,33 @@ class Promise
   end
 
   def self.all(enumerable)
+    # Fast path: if all inputs are non-promise or already fulfilled, skip Group
+    all_ready = true
+    has_rejected = false
+    rejected_reason = nil
+    enumerable.each do |obj|
+      next unless obj.is_a?(Promise)
+      if obj.pending?
+        all_ready = false
+        break
+      elsif obj.rejected?
+        has_rejected = true
+        rejected_reason = obj.reason
+        break
+      end
+    end
+
+    if has_rejected
+      promise = new
+      promise.reject(rejected_reason)
+      return promise
+    end
+
+    if all_ready
+      values = enumerable.map { |obj| obj.is_a?(Promise) ? obj.value : obj }
+      return resolve(values)
+    end
+
     Group.new(new, enumerable).promise
   end
 
@@ -61,15 +88,43 @@ class Promise
   end
 
   def then(on_fulfill = nil, on_reject = nil, &block)
-    on_fulfill ||= block
     next_promise = self.class.new
 
     case state
     when :fulfilled
-      defer { next_promise.promise_fulfilled(value, on_fulfill) }
+      if on_fulfill
+        defer do
+          begin
+            next_promise.fulfill(on_fulfill.call(value))
+          rescue => ex
+            next_promise.reject(ex)
+          end
+        end
+      elsif block_given?
+        defer do
+          begin
+            next_promise.fulfill(yield(value))
+          rescue => ex
+            next_promise.reject(ex)
+          end
+        end
+      else
+        defer { next_promise.fulfill(value) }
+      end
     when :rejected
-      defer { next_promise.promise_rejected(reason, on_reject) }
+      if on_reject
+        defer do
+          begin
+            next_promise.fulfill(on_reject.call(reason))
+          rescue => ex
+            next_promise.reject(ex)
+          end
+        end
+      else
+        defer { next_promise.reject(reason) }
+      end
     else
+      on_fulfill ||= block
       next_promise.source = self
       subscribe(next_promise, on_fulfill, on_reject)
     end
@@ -110,7 +165,7 @@ class Promise
       @state = :fulfilled
       @value = value
 
-      notify_fulfillment if defined?(@observers)
+      notify_fulfillment if defined?(@observer)
     end
 
     self
@@ -123,7 +178,7 @@ class Promise
     @state = :rejected
     @reason = reason_coercion(reason || Error)
 
-    notify_rejection if defined?(@observers)
+    notify_rejection if defined?(@observer)
 
     self
   end
@@ -157,8 +212,16 @@ class Promise
       raise ArgumentError, 'Expected `observer` to be a `Promise::Observer`'
     end
 
-    @observers ||= []
-    @observers.push(observer, on_fulfill_arg, on_reject_arg)
+    if defined?(@observer)
+      # Multiple observers — fall back to array
+      @observers ||= [@observer, @on_fulfill_arg, @on_reject_arg]
+      @observers.push(observer, on_fulfill_arg, on_reject_arg)
+    else
+      # Fast path — single observer, no array needed
+      @observer = observer
+      @on_fulfill_arg = on_fulfill_arg
+      @on_reject_arg = on_reject_arg
+    end
   end
 
   protected
@@ -189,7 +252,12 @@ class Promise
   def reason_coercion(reason)
     case reason
     when Exception
-      reason.set_backtrace(caller) unless reason.backtrace
+      unless reason.backtrace
+        begin
+          raise reason
+        rescue Exception
+        end
+      end
     when Class
       reason = reason_coercion(reason.new) if reason <= Exception
     end
@@ -198,21 +266,35 @@ class Promise
 
   def notify_fulfillment
     defer do
-      @observers.each_slice(3) do |observer, on_fulfill_arg|
-        observer.promise_fulfilled(value, on_fulfill_arg)
+      if defined?(@observers)
+        observers = @observers
+        0.step(observers.length - 1, 3) do |i|
+          observers[i].promise_fulfilled(value, observers[i + 1])
+        end
+        @observers = nil
+      else
+        @observer.promise_fulfilled(value, @on_fulfill_arg)
       end
-
-      @observers = nil
+      remove_instance_variable(:@observer)
+      remove_instance_variable(:@on_fulfill_arg)
+      remove_instance_variable(:@on_reject_arg)
     end
   end
 
   def notify_rejection
     defer do
-      @observers.each_slice(3) do |observer, _on_fulfill_arg, on_reject_arg|
-        observer.promise_rejected(reason, on_reject_arg)
+      if defined?(@observers)
+        observers = @observers
+        0.step(observers.length - 1, 3) do |i|
+          observers[i].promise_rejected(reason, observers[i + 2])
+        end
+        @observers = nil
+      else
+        @observer.promise_rejected(reason, @on_reject_arg)
       end
-
-      @observers = nil
+      remove_instance_variable(:@observer)
+      remove_instance_variable(:@on_fulfill_arg)
+      remove_instance_variable(:@on_reject_arg)
     end
   end
 
