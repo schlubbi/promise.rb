@@ -198,8 +198,9 @@ class Promise
 
   def notify_fulfillment
     defer do
-      @observers.each_slice(3) do |observer, on_fulfill_arg|
-        observer.promise_fulfilled(value, on_fulfill_arg)
+      observers = @observers
+      0.step(observers.length - 1, 3) do |i|
+        observers[i].promise_fulfilled(value, observers[i + 1])
       end
 
       @observers = nil
@@ -208,8 +209,9 @@ class Promise
 
   def notify_rejection
     defer do
-      @observers.each_slice(3) do |observer, _on_fulfill_arg, on_reject_arg|
-        observer.promise_rejected(reason, on_reject_arg)
+      observers = @observers
+      0.step(observers.length - 1, 3) do |i|
+        observers[i].promise_rejected(reason, observers[i + 2])
       end
 
       @observers = nil
