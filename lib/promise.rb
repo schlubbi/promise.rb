@@ -22,6 +22,33 @@ class Promise
   end
 
   def self.all(enumerable)
+    # Fast path: if all inputs are non-promise or already fulfilled, skip Group
+    all_ready = true
+    has_rejected = false
+    rejected_reason = nil
+    enumerable.each do |obj|
+      next unless obj.is_a?(Promise)
+      if obj.pending?
+        all_ready = false
+        break
+      elsif obj.rejected?
+        has_rejected = true
+        rejected_reason = obj.reason
+        break
+      end
+    end
+
+    if has_rejected
+      promise = new
+      promise.reject(rejected_reason)
+      return promise
+    end
+
+    if all_ready
+      values = enumerable.map { |obj| obj.is_a?(Promise) ? obj.value : obj }
+      return resolve(values)
+    end
+
     Group.new(new, enumerable).promise
   end
 
