@@ -110,7 +110,7 @@ class Promise
       @state = :fulfilled
       @value = value
 
-      notify_fulfillment if defined?(@observers)
+      notify_fulfillment if defined?(@observer)
     end
 
     self
@@ -123,7 +123,7 @@ class Promise
     @state = :rejected
     @reason = reason_coercion(reason || Error)
 
-    notify_rejection if defined?(@observers)
+    notify_rejection if defined?(@observer)
 
     self
   end
@@ -157,8 +157,16 @@ class Promise
       raise ArgumentError, 'Expected `observer` to be a `Promise::Observer`'
     end
 
-    @observers ||= []
-    @observers.push(observer, on_fulfill_arg, on_reject_arg)
+    if defined?(@observer)
+      # Multiple observers — fall back to array
+      @observers ||= [@observer, @on_fulfill_arg, @on_reject_arg]
+      @observers.push(observer, on_fulfill_arg, on_reject_arg)
+    else
+      # Fast path — single observer, no array needed
+      @observer = observer
+      @on_fulfill_arg = on_fulfill_arg
+      @on_reject_arg = on_reject_arg
+    end
   end
 
   protected
@@ -198,21 +206,33 @@ class Promise
 
   def notify_fulfillment
     defer do
-      @observers.each_slice(3) do |observer, on_fulfill_arg|
-        observer.promise_fulfilled(value, on_fulfill_arg)
+      if defined?(@observers)
+        @observers.each_slice(3) do |observer, on_fulfill_arg|
+          observer.promise_fulfilled(value, on_fulfill_arg)
+        end
+        @observers = nil
+      else
+        @observer.promise_fulfilled(value, @on_fulfill_arg)
       end
-
-      @observers = nil
+      remove_instance_variable(:@observer)
+      remove_instance_variable(:@on_fulfill_arg)
+      remove_instance_variable(:@on_reject_arg)
     end
   end
 
   def notify_rejection
     defer do
-      @observers.each_slice(3) do |observer, _on_fulfill_arg, on_reject_arg|
-        observer.promise_rejected(reason, on_reject_arg)
+      if defined?(@observers)
+        @observers.each_slice(3) do |observer, _on_fulfill_arg, on_reject_arg|
+          observer.promise_rejected(reason, on_reject_arg)
+        end
+        @observers = nil
+      else
+        @observer.promise_rejected(reason, @on_reject_arg)
       end
-
-      @observers = nil
+      remove_instance_variable(:@observer)
+      remove_instance_variable(:@on_fulfill_arg)
+      remove_instance_variable(:@on_reject_arg)
     end
   end
 
